@@ -1,4 +1,4 @@
-<!doctype html><html lang="it"><head><meta name="versione-app" content="2026-11-01b"><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover"><title>Registro Ore</title><link rel="apple-touch-icon" href="icon.png?v=2"><link rel="icon" href="icon.png?v=2"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Ore"><meta name="theme-color" content="#7C9A76"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet"><style id="css">
+<!doctype html><html lang="it"><head><meta name="versione-app" content="2026-11-27a"><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover"><title>Registro Ore</title><link rel="apple-touch-icon" href="icon.png?v=2"><link rel="icon" href="icon.png?v=2"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Ore"><meta name="theme-color" content="#7C9A76"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet"><style id="css">
   :root{
     --paper:#F2E8D3;
     --ink:#211F1A;
@@ -196,6 +196,8 @@
     text-align:center; letter-spacing:0.5px;
   }
   .inputs input.time-input:disabled{ background:rgba(128,128,128,0.08); color:var(--ink-soft); cursor:not-allowed; }
+  .inputs input.time-input.orario-errato{ border:2px solid var(--terracotta); background:rgba(178,58,46,0.10); color:var(--terracotta); }
+  .orario-errato-testo{ color:var(--terracotta); font-weight:600; }
   .inputs .sep{ color:var(--ink-soft); font-size:12px; flex-shrink:0; }
   .inputs input.ore-input{
     font-family:'IBM Plex Mono', monospace; font-size:17px; font-weight:600; border:1px solid var(--rule-strong);
@@ -673,35 +675,48 @@
   function pad(n){ return n<10 ? '0'+n : ''+n; }
   function dateStr(y,m,d){ return y+'-'+pad(m+1)+'-'+pad(d); }
 
+  /* 27 novembre: mentre scrivi, i due punti compaiono solo alla quarta cifra
+     (con tre cifre non si sa ancora se scrivi 830 o 1830) */
   function formatTimeInput(raw){
     var digits = raw.replace(/[^0-9]/g,'').slice(0,4);
-    if(digits.length >= 3){
+    if(digits.length === 4){
       return digits.slice(0,2) + ':' + digits.slice(2);
     }
     return digits;
   }
 
+  /* quando esci dalla casella: 8 → 08:00, 830 → 08:30, 1830 → 18:30, 24 o 2400 → 00:00 (mezzanotte).
+     Un orario impossibile (es. 25:00, 18:75) resta scritto così e la casella diventa rossa. */
   function finalizeTime(raw){
-    var digits = raw.replace(/[^0-9]/g,'').slice(0,4);
-    if(digits.length === 0) return '';
-    if(digits.length <= 2){
-      var hh0 = digits.length === 1 ? '0'+digits : digits;
-      return hh0 + ':00';
+    var testo = String(raw || '').trim();
+    var conPunti = /^([0-9]{1,2})[:.,]([0-9]{1,2})$/.exec(testo);
+    var hh, mm;
+    if(conPunti){
+      hh = conPunti[1]; mm = conPunti[2];
+    } else {
+      var digits = testo.replace(/[^0-9]/g,'').slice(0,4);
+      if(digits.length === 0) return '';
+      if(digits.length <= 2){ hh = digits; mm = '00'; }
+      else if(digits.length === 3){ hh = digits.slice(0,1); mm = digits.slice(1); }
+      else { hh = digits.slice(0,2); mm = digits.slice(2); }
     }
-    var hh = digits.slice(0,2);
-    var mm = digits.slice(2);
+    if(hh.length === 1) hh = '0'+hh;
     if(mm.length === 1) mm = '0'+mm;
+    if(hh === '24' && mm === '00') hh = '00';
     return hh + ':' + mm;
   }
 
   function minutesFromTime(t){
     if(!t) return null;
-    var m = /^([0-9]{1,2}):([0-9]{2})$/.exec(t.trim());
+    var m = /^([0-9]{1,2}):([0-9]{2})$/.exec(finalizeTime(t));
     if(!m) return null;
     var hh = parseInt(m[1],10), mm = parseInt(m[2],10);
     if(isNaN(hh) || isNaN(mm) || hh>23 || mm>59) return null;
     return hh*60 + mm;
   }
+  function esc(t){ return String(t==null?'':t).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
+  /* vero se nella casella c'è qualcosa ma non è un orario valido */
+  function orarioErrato(t){ return !!(t && String(t).trim() && minutesFromTime(t) === null); }
 
   function orarioMinutes(inizio, fine){
     var a = minutesFromTime(inizio), b = minutesFromTime(fine);
@@ -907,6 +922,11 @@
 
       t1.value = (e && e.inizio) ? e.inizio : '';
       t2.value = (e && e.fine) ? e.fine : '';
+      var erratoInizio = !!(e && orarioErrato(e.inizio)), erratoFine = !!(e && orarioErrato(e.fine));
+      t1.classList.toggle('orario-errato', erratoInizio);
+      t2.classList.toggle('orario-errato', erratoFine);
+      t1.title = erratoInizio ? 'Orario non valido: scrivilo di nuovo (es. 830 o 1830)' : '';
+      t2.title = erratoFine ? 'Orario non valido: scrivilo di nuovo (es. 830 o 1830)' : '';
       num.value = (e && e.oreTotali) ? e.oreTotali : '';
 
       var oreDisattivate = isOff || orarioAttivo || (e && (e.inizio || e.fine));
@@ -923,7 +943,10 @@
       var dettaglio = isOff ? '' : (totaleAttivo ? formatDec(mins)+' h' : orarioTesto);
       var tagLabel = tipo==='ferie' ? 'Ferie' : (tipo==='off' ? 'Off' : (tipo==='mattina' ? 'Mattina' : ''));
 
-      if(tipo && !dettaglio){
+      if(!isOff && !totaleAttivo && (erratoInizio || erratoFine)){
+        dettaglio = esc(orarioTesto) + ' <span class="orario-errato-testo">· orario da correggere</span>';
+        staticLine.innerHTML = (tipo ? '<span class="tag tag-'+tipo+'">'+tagLabel+'</span> <span class="muted">·</span> ' : '') + dettaglio;
+      } else if(tipo && !dettaglio){
         staticLine.innerHTML = '<span class="tag tag-'+tipo+'">'+tagLabel+'</span>';
       } else if(tipo && dettaglio){
         staticLine.innerHTML = '<span class="tag tag-'+tipo+'">'+tagLabel+'</span> <span class="muted">·</span> '+dettaglio;
