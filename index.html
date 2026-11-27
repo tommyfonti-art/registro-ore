@@ -1,4 +1,4 @@
-<!doctype html><html lang="it"><head><meta name="versione-app" content="2026-11-27a"><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover"><title>Registro Ore</title><link rel="apple-touch-icon" href="icon.png?v=2"><link rel="icon" href="icon.png?v=2"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Ore"><meta name="theme-color" content="#7C9A76"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet"><style id="css">
+<!doctype html><html lang="it"><head><meta name="versione-app" content="2026-11-27b"><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover"><title>Registro Ore</title><link rel="apple-touch-icon" href="icon.png?v=2"><link rel="icon" href="icon.png?v=2"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Ore"><meta name="theme-color" content="#7C9A76"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet"><style id="css">
   :root{
     --paper:#F2E8D3;
     --ink:#211F1A;
@@ -198,6 +198,10 @@
   .inputs input.time-input:disabled{ background:rgba(128,128,128,0.08); color:var(--ink-soft); cursor:not-allowed; }
   .inputs input.time-input.orario-errato{ border:2px solid var(--terracotta); background:rgba(178,58,46,0.10); color:var(--terracotta); }
   .orario-errato-testo{ color:var(--terracotta); font-weight:600; }
+  .copie-lista{ display:flex; flex-direction:column; gap:8px; margin:6px 0 14px; max-height:50vh; overflow:auto; }
+  .copia-riga{ display:flex; align-items:center; justify-content:space-between; gap:10px; padding:8px 10px; border:1px solid var(--rule-strong); border-radius:10px; font-size:14px; }
+  .copia-riga small{ display:block; color:var(--ink-soft); font-size:12px; }
+  .copia-riga button{ flex-shrink:0; padding:7px 10px; border-radius:8px; border:1px solid var(--rule-strong); background:var(--paper); color:var(--ink); font:inherit; font-size:13px; font-weight:600; }
   .inputs .sep{ color:var(--ink-soft); font-size:12px; flex-shrink:0; }
   .inputs input.ore-input{
     font-family:'IBM Plex Mono', monospace; font-size:17px; font-weight:600; border:1px solid var(--rule-strong);
@@ -338,6 +342,7 @@
     <button class="link-btn" id="exportCsv">Esporta il mese in CSV</button>
     <button class="link-btn" id="exportBackup">Salva backup dati</button>
     <button class="link-btn" id="importBackup">Carica backup dati</button>
+    <button class="link-btn" id="apriCopie">Copie automatiche</button>
     <input type="file" id="importFile" accept="application/json" style="display:none">
   </div>
   <p class="status" id="saveStatus" role="status" style="display:none"></p>
@@ -372,6 +377,15 @@
   </div>
 </div>
 
+<div class="overlay" id="copiePanel">
+  <div class="overlay-card">
+    <h2>Copie automatiche</h2>
+    <p>Ogni giorno l'app salva sul server una copia delle tue ore: una per ciascuno degli ultimi 7 giorni e una per la fine di ogni mese. Se qualcosa va storto, puoi tornare a una di queste.</p>
+    <div id="copieLista" class="copie-lista"></div>
+    <button id="copieClose" class="btn-ob primary" type="button">Chiudi</button>
+  </div>
+</div>
+
 <div class="overlay" id="settingsPanel">
   <div class="overlay-card">
     <h2>Impostazioni</h2>
@@ -397,9 +411,6 @@
   var API_KEY = firebaseConfig.apiKey;
   var API_BASE = 'https://firestore.googleapis.com/v1/projects/' + PROJECT_ID + '/databases/(default)/documents';
   // vecchio progetto condiviso «spesa»: si legge SOLO per copiare le ore una volta, non si scrive mai
-  var OLD_BASE = 'https://firestore.googleapis.com/v1/projects/spesa-b6ed3/databases/(default)/documents';
-  var OLD_KEY = 'AIzaSyBf_L7I710y1uCfqexrRS2A7fa1AIeQdPM';
-  var migrazioneInSospeso = false;
   var DOC_PATH = '/ore/dati';
   var CODICE_TOMMI = 'tommi-principale';
   var codiceArea = null;
@@ -455,7 +466,12 @@
             if(res.status === 429){
               var e429 = new Error('resource-exhausted'); e429.code = 'resource-exhausted'; throw e429;
             }
-            var eOther = new Error('http-'+res.status); eOther.code = 'error'; throw eOther;
+            // documento cambiato da un altro dispositivo nel frattempo: si rilegge e si riprova
+            return res.text().then(function(t){
+              var eOther = new Error('http-'+res.status);
+              eOther.code = /FAILED_PRECONDITION|ABORTED/.test(t) || res.status === 409 || res.status === 412 ? 'conflitto' : 'error';
+              throw eOther;
+            });
           }
           return res.status === 204 ? null : res.json();
         })
@@ -475,10 +491,19 @@
     }
   }
 
-  // ---- salvataggio: un unico documento Firestore contiene tutto lo storico in JSON ----
+  // ---- salvataggio (27 novembre) ----
+  // Tutto lo storico sta in un documento Firestore (campo json). In più:
+  // - una copia sta sempre sul telefono, così l'app si apre e si usa anche senza rete;
+  // - si salvano solo i giorni cambiati su questo dispositivo, uniti a quello che c'è sul server:
+  //   due dispositivi aperti insieme non si cancellano più le ore a vicenda;
+  // - se manca la rete si riprova da soli finché il salvataggio non riesce;
+  // - una volta al giorno si fa una copia di sicurezza sul server (ultimi 7 giorni + fine di ogni mese).
   var saveState = 'idle'; // idle | pending | ok | error
   var loaded = false;
   var seeded = false;
+  var base = {};            // com'era il server l'ultima volta che l'abbiamo letto o scritto
+  var versioneServer = null; // updateTime del documento sul server (null = non esiste ancora)
+  var salvataggioInCorso = false;
 
   var badgeEl = null, badgeTextEl = null;
   var hideBadgeTimer = null;
@@ -487,7 +512,7 @@
     if(!statusEl) return;
     var msg = '';
     if(saveState === 'pending') msg = 'Salvataggio…';
-    else if(saveState === 'error') msg = 'Non riesco a salvare: controlla la connessione.';
+    else if(saveState === 'error') msg = 'Senza rete: le ore restano sul telefono e le salvo appena torna la connessione.';
     statusEl.textContent = msg;
 
     if(syncDotEl){
@@ -498,126 +523,156 @@
     clearTimeout(hideBadgeTimer);
     badgeEl.className = 'save-badge show ' + saveState;
     if(saveState === 'pending'){
-      badgeTextEl.textContent = 'Salvataggio in corso, attendi prima di uscire…';
+      badgeTextEl.textContent = 'Salvataggio in corso…';
     } else if(saveState === 'ok'){
-      badgeTextEl.textContent = 'Salvato ✓ — ora puoi uscire';
+      badgeTextEl.textContent = 'Salvato ✓';
       hideBadgeTimer = setTimeout(function(){ badgeEl.classList.remove('show'); }, 2200);
     } else if(saveState === 'error'){
-      badgeTextEl.textContent = 'Salvataggio non riuscito, riprova';
+      badgeTextEl.textContent = 'Senza rete: ore salvate sul telefono, le invio appena posso';
     } else {
       badgeEl.classList.remove('show');
     }
   }
 
-  var pubTimer = null;
+  function copia(o){ return JSON.parse(JSON.stringify(o || {})); }
+  // giorni diversi tra a e b: { giorno: nuovo valore oppure null se cancellato }
+  function differenze(a, b){
+    var ch = {}, ks = {};
+    Object.keys(a || {}).forEach(function(k){ ks[k] = 1; });
+    Object.keys(b || {}).forEach(function(k){ ks[k] = 1; });
+    Object.keys(ks).forEach(function(k){
+      var x = a && a[k] !== undefined ? JSON.stringify(a[k]) : null;
+      var y = b && b[k] !== undefined ? JSON.stringify(b[k]) : null;
+      if(x !== y) ch[k] = (b && b[k] !== undefined) ? copia(b[k]) : null;
+    });
+    return ch;
+  }
+  function applica(dati, ch){
+    var r = copia(dati);
+    Object.keys(ch).forEach(function(k){ if(ch[k] === null) delete r[k]; else r[k] = copia(ch[k]); });
+    return r;
+  }
+  function haModifiche(){ return Object.keys(differenze(base, data)).length > 0; }
+  // ridisegna il calendario, ma non mentre stai scrivendo in una casella (lo fa appena esci)
+  var ridisegnoRimandato = false;
+  function ridisegna(){
+    var ae = document.activeElement;
+    if(ae && ae.tagName === 'INPUT' && ae.closest && ae.closest('#list')){ ridisegnoRimandato = true; return; }
+    ridisegnoRimandato = false;
+    renderCalendar();
+  }
+  document.addEventListener('focusout', function(){ setTimeout(function(){ if(ridisegnoRimandato) ridisegna(); }, 50); });
+
+  // copia sul telefono
+  function chiaveLocale(){ return 'ore_copia_telefono_' + DOC_PATH; }
+  function salvaSulTelefono(){
+    try{ localStorage.setItem(chiaveLocale(), JSON.stringify({ data:data, base:base, quando:Date.now() })); }catch(e){}
+  }
+  function leggiDalTelefono(){
+    try{ var x = JSON.parse(localStorage.getItem(chiaveLocale()) || 'null'); if(x && x.data && typeof x.data === 'object') return x; }catch(e){}
+    return null;
+  }
+
+  var pubTimer = null, riprovaTimer = null;
   var pendingSave = false;
   function schedule(){
+    salvaSulTelefono();
     pendingSave = true;
-    saveState = 'pending';
-    updateSaveStatus();
+    if(saveState !== 'error'){ saveState = 'pending'; updateSaveStatus(); }
     clearTimeout(pubTimer);
     pubTimer = setTimeout(flushPublish, 1400);
   }
-  function flushPublish(){
+  function riprovaTraPoco(){
+    clearTimeout(riprovaTimer);
+    riprovaTimer = setTimeout(function(){ if(pendingSave || haModifiche()) flushPublish(); }, 15000);
+  }
+
+  function leggiServer(){
+    return fsFetch(DOC_PATH, {}, 12000).then(function(doc){
+      var raw = doc && doc.fields && doc.fields.json && doc.fields.json.stringValue;
+      var parsed = {};
+      if(raw){ parsed = JSON.parse(raw); if(!parsed || typeof parsed !== 'object') throw new Error('formato'); }
+      return { dati: parsed, versione: doc.updateTime || null };
+    }, function(err){
+      if(err && err.code === 'not-found') return { dati: {}, versione: null };
+      throw err;
+    });
+  }
+
+  function flushPublish(tentativo){
     clearTimeout(pubTimer);
     pubTimer = null;
-    if(!pendingSave) return;
-    if(migrazioneInSospeso) return; // finché le vecchie ore non sono state copiate non si scrive nulla
+    if(salvataggioInCorso){ pendingSave = true; return; }
+    if(!loaded) return; // prima bisogna aver letto il server almeno una volta
     pendingSave = false;
-    var payload = { fields: { json: { stringValue: JSON.stringify(data) } } };
-    fsFetch(DOC_PATH + '?updateMask.fieldPaths=json', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    }, 12000).then(function(){
-      saveState = 'ok';
-      updateSaveStatus();
-    }).catch(function(){
+    var fotografia = copia(data);
+    var ch = differenze(base, fotografia);
+    if(!Object.keys(ch).length){
+      if(saveState !== 'ok'){ saveState = 'ok'; updateSaveStatus(); }
+      return;
+    }
+    salvataggioInCorso = true;
+    saveState = 'pending'; updateSaveStatus();
+    leggiServer().then(function(srv){
+      var unito = applica(srv.dati, ch);
+      var payload = { fields: { json: { stringValue: JSON.stringify(unito) } } };
+      var cond = srv.versione ? '&currentDocument.updateTime=' + encodeURIComponent(srv.versione) : '&currentDocument.exists=false';
+      return fsFetch(DOC_PATH + '?updateMask.fieldPaths=json' + cond, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      }, 12000).then(function(doc){
+        salvataggioInCorso = false;
+        base = unito;
+        versioneServer = (doc && doc.updateTime) || versioneServer;
+        // quello che hai scritto mentre salvavo resta e parte al prossimo giro
+        var dopo = applica(unito, differenze(fotografia, data));
+        var cambiato = JSON.stringify(dopo) !== JSON.stringify(data);
+        data = dopo;
+        salvaSulTelefono();
+        if(cambiato) ridisegna();
+        if(haModifiche()){ schedule(); }
+        else { saveState = 'ok'; updateSaveStatus(); }
+      });
+    }).catch(function(err){
+      salvataggioInCorso = false;
+      if(err && err.code === 'conflitto' && (tentativo || 0) < 3){ flushPublish((tentativo || 0) + 1); return; }
       saveState = 'error';
-      pendingSave = true; // riproveremo al prossimo giro utile
+      pendingSave = true;
       updateSaveStatus();
+      riprovaTraPoco();
     });
   }
 
   function persist(){ schedule(); }
-  function flushPersistNow(){ commitActiveInput(); flushPublish(); }
+  function flushPersistNow(){ commitActiveInput(); salvaSulTelefono(); flushPublish(); }
 
   function caricaRemoto(){
-    fsFetch(DOC_PATH, {}, 12000).then(function(doc){
+    if(salvataggioInCorso) return;
+    leggiServer().then(function(srv){
+      if(salvataggioInCorso) return;
+      var mie = differenze(base, data); // cambiamenti fatti qui e non ancora salvati
+      var primaVolta = !loaded;
       loaded = true;
-      var raw = doc && doc.fields && doc.fields.json && doc.fields.json.stringValue;
-      if(raw){
-        try{
-          var parsed = JSON.parse(raw);
-          if(parsed && typeof parsed === 'object'){
-            data = parsed;
-            renderCalendar();
-          }
-        }catch(e){ /* ignore */ }
-      }
-      if(saveState !== 'pending' && saveState !== 'error') { saveState = 'ok'; updateSaveStatus(); }
-    }).catch(function(err){
-      loaded = true;
-      if(err && err.code === 'not-found'){
-        // primo avvio sul nuovo progetto: prima si copiano le ore dal vecchio server
-        migrazioneInSospeso = true;
-        migraDaVecchio().then(function(esito){
-          if(esito.trovato){
-            var parsedOld = esito.dati;
-            data = Object.assign({}, parsedOld, data); // le modifiche appena fatte hanno la precedenza
-            migrazioneInSospeso = false;
-            seeded = true;
-            renderCalendar();
-            persist();
-            flushPublish();
-            avvisaCopia(Object.keys(parsedOld).length);
-          } else {
-            // nel vecchio server non c'è niente: si parte dai dati iniziali, come prima
-            migrazioneInSospeso = false;
-            seminaIniziali();
-          }
-        }).catch(function(){
-          // vecchio server non raggiungibile: non si scrive niente, si riprova al prossimo giro
-          saveState = 'error';
-          updateSaveStatus();
-        });
-        return;
-      }
-      if(saveState === 'idle'){ saveState = 'error'; updateSaveStatus(); }
+      base = srv.dati;
+      versioneServer = srv.versione;
+      var nuovo = applica(base, mie);
+      var cambiato = JSON.stringify(nuovo) !== JSON.stringify(data);
+      data = nuovo;
+      salvaSulTelefono();
+      if(cambiato || primaVolta) ridisegna();
+      if(primaVolta) seminaIniziali();
+      if(Object.keys(mie).length || haModifiche()){ schedule(); }
+      else if(saveState !== 'pending'){ saveState = 'ok'; updateSaveStatus(); }
+      copiaDelGiorno();
+    }).catch(function(){
+      if(saveState === 'idle' || saveState === 'ok'){ saveState = 'error'; updateSaveStatus(); }
+      riprovaTraPoco();
     });
-  }
-
-  // legge dal vecchio progetto (solo lettura) lo stesso documento di questa area
-  function migraDaVecchio(){
-    var url = OLD_BASE + DOC_PATH + '?key=' + OLD_KEY;
-    var ctrl = new AbortController();
-    var timer = setTimeout(function(){ ctrl.abort(); }, 12000);
-    return fetch(url, { signal: ctrl.signal }).then(function(res){
-      clearTimeout(timer);
-      if(res.status === 404) return { trovato: false };
-      if(!res.ok) throw new Error('vecchio-' + res.status);
-      return res.json().then(function(doc){
-        var raw = doc && doc.fields && doc.fields.json && doc.fields.json.stringValue;
-        if(!raw) return { trovato: false };
-        var parsed = JSON.parse(raw);
-        if(!parsed || typeof parsed !== 'object') throw new Error('vecchio-formato');
-        return { trovato: true, dati: parsed };
-      });
-    });
-  }
-
-  function avvisaCopia(n){
-    setTimeout(function(){
-      if(badgeEl && badgeTextEl){
-        badgeEl.className = 'save-badge show ok';
-        badgeTextEl.textContent = 'Copiate ' + n + ' giornate dal vecchio server ✓';
-        setTimeout(function(){ badgeEl.classList.remove('show'); }, 8000);
-      }
-    }, 2500);
   }
 
   function seminaIniziali(){
-    if(codiceArea === CODICE_TOMMI && !seeded && Object.keys(data).length === 0){
+    if(codiceArea === CODICE_TOMMI && !seeded && Object.keys(data).length === 0 && Object.keys(base).length === 0){
       var iniz = document.getElementById('dati-iniziali');
       if(iniz && iniz.textContent){
         try{
@@ -631,21 +686,67 @@
         }catch(e){ /* ignore */ }
       }
     }
-    if(saveState === 'idle'){ saveState = 'ok'; updateSaveStatus(); }
+  }
+
+  // ---- copie di sicurezza sul server: una al giorno, accanto al documento delle ore ----
+  var GIORNI_COPIA = ['domenica','lunedi','martedi','mercoledi','giovedi','venerdi','sabato'];
+  function percorsoCopia(nome){ return DOC_PATH.replace(/\/dati$/, '/copia-' + nome); }
+  function scriviCopia(nome, dati, quando){
+    return fsFetch(percorsoCopia(nome), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fields: { json: { stringValue: JSON.stringify(dati) }, quando: { stringValue: quando } } })
+    }, 12000);
+  }
+  function copiaDelGiorno(){
+    var oggi = new Date();
+    var chiave = 'ore_copia_server_' + DOC_PATH;
+    var giorno = oggi.getFullYear() + '-' + pad(oggi.getMonth()+1) + '-' + pad(oggi.getDate());
+    try{ if(localStorage.getItem(chiave) === giorno) return; }catch(e){}
+    if(!Object.keys(base).length) return;
+    var dati = copia(base), quando = oggi.toISOString();
+    Promise.all([
+      scriviCopia(GIORNI_COPIA[oggi.getDay()], dati, quando),
+      scriviCopia(oggi.getFullYear() + '-' + pad(oggi.getMonth()+1), dati, quando)
+    ]).then(function(){
+      try{ localStorage.setItem(chiave, giorno); }catch(e){}
+    }).catch(function(){ /* se non riesce, ci riprova alla prossima apertura */ });
+  }
+  function leggiCopie(){
+    var oggi = new Date(), nomi = GIORNI_COPIA.slice();
+    for(var i = 0; i < 4; i++){
+      var d = new Date(oggi.getFullYear(), oggi.getMonth() - i, 1);
+      nomi.push(d.getFullYear() + '-' + pad(d.getMonth()+1));
+    }
+    return Promise.all(nomi.map(function(n){
+      return fsFetch(percorsoCopia(n), {}, 12000).then(function(doc){
+        var raw = doc && doc.fields && doc.fields.json && doc.fields.json.stringValue;
+        var q = doc && doc.fields && doc.fields.quando && doc.fields.quando.stringValue;
+        if(!raw) return null;
+        return { nome:n, quando:q, dati: JSON.parse(raw) };
+      }).catch(function(){ return null; });
+    })).then(function(l){
+      return l.filter(Boolean).sort(function(a,b){ return String(b.quando).localeCompare(String(a.quando)); });
+    });
   }
 
   var pollTimer = null;
   function initStorage(){
+    // prima la copia del telefono (si vede subito, anche senza rete), poi il server
+    var loc = leggiDalTelefono();
+    if(loc){ data = loc.data; base = loc.base || {}; }
     renderCalendar();
     caricaRemoto();
     pollTimer = setInterval(function(){
-      // non ricarichiamo da remoto se ci sono modifiche locali non ancora salvate,
-      // per non perdere quello che si sta scrivendo
-      if((pendingSave || saveState === 'pending') && !migrazioneInSospeso) return;
+      // non ricarichiamo mentre stai scrivendo o mentre sto salvando
+      if(salvataggioInCorso) return;
       if(document.activeElement && document.activeElement.tagName === 'INPUT') return;
+      if(pendingSave && saveState !== 'error') return;
       caricaRemoto();
     }, 6000);
   }
+  window.addEventListener('online', function(){ if(pendingSave || haModifiche()) flushPublish(); else caricaRemoto(); });
+
 
   function classicDownload(filename, blob){
     var url = URL.createObjectURL(blob);
@@ -1233,6 +1334,42 @@
     saveFile('registro-ore-backup.json', blob);
   });
 
+  var copieEl = document.getElementById('copiePanel');
+  var copieListaEl = document.getElementById('copieLista');
+  function dataCopia(q){
+    var d = new Date(q);
+    if(isNaN(d.getTime())) return '—';
+    return dowShort[d.getDay()] + ' ' + d.getDate() + ' ' + monthNames[d.getMonth()] + ' ' + d.getFullYear() + ', ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+  document.getElementById('apriCopie').addEventListener('click', function(){
+    copieListaEl.textContent = 'Carico le copie…';
+    copieEl.style.display = 'flex';
+    leggiCopie().then(function(lista){
+      copieListaEl.innerHTML = '';
+      if(!lista.length){
+        copieListaEl.textContent = 'Nessuna copia per ora. La prima si fa da sola la prossima volta che apri l’app con la rete. Se domani è ancora vuoto, dillo a Claude.';
+        return;
+      }
+      lista.forEach(function(c){
+        var riga = document.createElement('div'); riga.className = 'copia-riga';
+        var testo = document.createElement('div');
+        var giorni = Object.keys(c.dati || {}).length;
+        testo.innerHTML = esc(dataCopia(c.quando)) + '<small>' + (/^\d{4}-\d{2}$/.test(c.nome) ? 'Fine mese' : 'Copia del giorno') + ' · ' + giorni + (giorni === 1 ? ' giorno segnato' : ' giorni segnati') + '</small>';
+        var b = document.createElement('button'); b.type = 'button'; b.textContent = 'Ripristina';
+        b.addEventListener('click', function(){
+          if(!confirm('Tornare alla copia di ' + dataCopia(c.quando) + '? Le ore segnate dopo quel momento verranno tolte.')) return;
+          data = copia(c.dati);
+          persist(); renderCalendar(); updateSummary();
+          copieEl.style.display = 'none';
+          alert('Copia ripristinata.');
+        });
+        riga.appendChild(testo); riga.appendChild(b);
+        copieListaEl.appendChild(riga);
+      });
+    });
+  });
+  document.getElementById('copieClose').addEventListener('click', function(){ copieEl.style.display = 'none'; });
+
   document.getElementById('importBackup').addEventListener('click', function(){
     document.getElementById('importFile').click();
   });
@@ -1360,7 +1497,7 @@
     settingsEl.style.display = 'none';
     clearInterval(pollTimer);
     seeded = false; loaded = false; saveState = 'idle'; pendingSave = false;
-    data = {};
+    data = {}; base = {}; versioneServer = null;
     current = { y: today.getFullYear(), m: today.getMonth() };
     renderCalendar();
     initStorage();
@@ -1417,9 +1554,12 @@
         var m = t && t.match(/<meta name="versione-app" content="([^"]+)"/);
         if(!m || m[1] === verMia) return;
         var chiave = 'agg_' + m[1];
-        try{ if(sessionStorage.getItem(chiave)) return; sessionStorage.setItem(chiave, '1'); }catch(e){}
+        try{ if(sessionStorage.getItem(chiave)) return; }catch(e){}
+        // prima finisco di salvare: se ci sono ore non ancora sul server, rimando la ricarica
         commitActiveInput(); flushPersistNow();
-        setTimeout(function(){ location.replace(location.pathname + '?v=' + encodeURIComponent(m[1])); }, 500);
+        if(salvataggioInCorso || haModifiche()) return;
+        try{ sessionStorage.setItem(chiave, '1'); }catch(e){}
+        location.replace(location.pathname + '?v=' + encodeURIComponent(m[1]));
       }).catch(function(){ verInCorso = false; });
     }catch(e){}
   }
