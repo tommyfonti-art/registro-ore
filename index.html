@@ -280,7 +280,17 @@
     .static-line{ display:block; }
     .row{ break-inside:avoid; border-left-width:3px; }
   }
-</style><style>html{touch-action:manipulation;-webkit-text-size-adjust:100%}</style></head><body><div id="page">
+</style><style>html{touch-action:manipulation;-webkit-text-size-adjust:100%}</style><style>
+/* iPad e Mac (2 dicembre): la pagina usa più spazio e tutto è più grande, il telefono resta com'era */
+@media (min-width:760px){
+  .wrap{ max-width:600px; zoom:1.3; padding-top:22px; }
+  .overlay-card{ zoom:1.25; }
+}
+@media (min-width:1150px){
+  .wrap{ max-width:640px; zoom:1.4; }
+}
+@media print{ .wrap{ zoom:1; } }
+</style></head><body><div id="page">
 <div class="wrap">
   <header class="top">
     <h1><span id="titleText">Registro Ore</span><span class="sync-dot" id="syncDot"></span></h1>
