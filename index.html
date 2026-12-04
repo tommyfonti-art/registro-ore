@@ -379,6 +379,40 @@ body.summary-mode .scheda-giorno{ display:none; }
 .btn-ob, .paga-chip, .code-row button, .code-row code, .code-row input, .overlay-card label input, .save-badge{ font-family:'IBM Plex Sans', sans-serif; }
 .btn-ob{ border-radius:12px; }
 .overlay-card{ background:var(--paper); }
+
+/* 4 dicembre: tutto in una schermata del telefono, scheda del giorno in tre righe sottili */
+header.top{ flex-wrap:nowrap; margin-bottom:6px; }
+h1{ font-size:21px; white-space:nowrap; }
+.gear-btn{ width:32px; height:32px; font-size:14px; }
+.mode-switch button{ font-size:11px; padding:6px 8px; }
+.month-nav{ margin:2px 0 8px; padding:0; }
+.month-nav button{ width:36px; height:36px; font-size:19px; }
+.month-nav h2{ font-size:19px; }
+.today-btn{ margin:-4px auto 8px; padding:5px 12px; font-size:12px; }
+.summary{ gap:6px; margin-bottom:3px; }
+.summary .riq{ padding:5px 8px; border-radius:10px; }
+.summary .lbl{ font-size:10px; }
+.summary b{ font-size:14.5px; }
+.giorni-conto{ font-size:11px; margin:0 2px 6px; }
+.settimana{ font-size:10px; margin-bottom:3px; gap:3px; }
+.calendario{ gap:3px; }
+.giorno, .giorno-vuoto{ height:49px; }
+.giorno{ border-radius:8px; }
+.giorno .g-n{ font-size:11px; }
+.giorno .g-h{ font-size:13.5px; }
+.legenda{ display:none; }
+.scheda-giorno{ margin-top:8px; padding:10px; border-radius:12px; }
+.scheda-giorno .card-vuota{ font-size:13px; }
+.scheda-giorno h3{ font-size:17px; margin:0 0 8px; }
+.chip-oggi{ font-size:11px; padding:1px 7px; vertical-align:2px; }
+.riga-ore{ display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; }
+.scheda-giorno .etichetta{ font-size:10px; margin-bottom:3px; }
+.scheda-giorno input, .scheda-giorno input.ore-input{ height:44px; font-size:18px; }
+.scheda-giorno .nota{ margin:6px 0 0; font-size:12px; text-align:center; }
+.scheda-giorno .scelte{ gap:8px; margin:8px 0; }
+.scheda-giorno .scelta{ padding:7px 0; font-size:13.5px; }
+.scheda-giorno .tasti{ gap:8px; }
+.scheda-giorno .tasto{ padding:10px 6px; font-size:14.5px; border-radius:10px; }
 </style>
 </head><body><div id="page">
 <div class="wrap">
@@ -1022,11 +1056,11 @@ body.summary-mode .scheda-giorno{ display:none; }
     cardEl.classList.add('aperta');
     cardEl.innerHTML =
       '<h3>' + dowLungo[dt.getDay()] + ' ' + dt.getDate() + ' ' + monthNames[dt.getMonth()] + (ds === oggiDs() ? ' <span class="chip-oggi">oggi</span>' : '') + '</h3>' +
-      '<div class="due-campi">' +
+      '<div class="riga-ore">' +
         '<label><span class="etichetta">Entrata</span><input type="text" class="time-input" id="cEntrata" inputmode="numeric" placeholder="00:00" maxlength="5" autocomplete="off"></label>' +
         '<label><span class="etichetta">Uscita</span><input type="text" class="time-input" id="cUscita" inputmode="numeric" placeholder="00:00" maxlength="5" autocomplete="off"></label>' +
+        '<label><span class="etichetta">Totale</span><input type="text" class="ore-input" id="cTotale" inputmode="decimal" autocomplete="off"></label>' +
       '</div>' +
-      '<label><span class="etichetta">Totale ore</span><input type="text" class="ore-input" id="cTotale" inputmode="decimal" autocomplete="off"></label>' +
       '<p class="nota" id="cNota"></p>' +
       '<div class="scelte">' +
         '<button type="button" data-tipo="ferie" class="scelta s-ferie">Ferie</button>' +
@@ -1058,7 +1092,8 @@ body.summary-mode .scheda-giorno{ display:none; }
       if(isOff) nota.textContent = 'Giorno libero: niente ore.';
       else if(errA || errB) nota.innerHTML = '<span class="orario-errato-testo">Orario da correggere (es. 830 o 1830).</span>';
       else if(hasTotale(e)) nota.textContent = 'Totale scritto a mano: conta questo.';
-      else nota.textContent = 'Si calcola da entrata e uscita, ma puoi scriverlo tu.';
+      else nota.textContent = '';
+      nota.style.display = nota.textContent ? '' : 'none';
       cardEl.querySelectorAll('.scelta').forEach(function(b){
         b.setAttribute('aria-pressed', b.dataset.tipo === tipo ? 'true' : 'false');
       });
